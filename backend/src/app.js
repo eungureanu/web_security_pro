@@ -1,13 +1,31 @@
-
 import express from 'express';
-import cors from 'cors'; 
-
+import cors from 'cors';
+import apiRoutes from './routes/api.routes.js';
+import { rateLimit, requestLogger, hideStackInfo, errorHandler } from './middleware/security.js';
 
 const app = express();
-app.use(express.json());
 
-//By default, browsers block requests from one domain (origin) to another. 
-//In my project it's needed to allow calls between domains. For example, my frontend runs on localhost:5173 and my backend on localhost:4000, so the frontend can't make API calls to the backend without CORS enabled.
-app.use(cors());
+app.use(hideStackInfo);
+
+const corsOptions = {
+    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    methods: ['GET'],
+    allowedHeaders: ['Content-Type'],
+    credentials: false
+};
+app.use(cors(corsOptions));
+
+app.use(express.json({ limit: '10kb' }));
+
+app.use(requestLogger);
+app.use(rateLimit);
+
+app.use('/api', apiRoutes);
+
+app.use((req, res) => {
+    res.status(404).json({ error: 'Resource not found.' });
+});
+
+app.use(errorHandler);
 
 export default app;
