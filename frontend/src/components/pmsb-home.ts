@@ -2,76 +2,20 @@ import { LitElement, html, unsafeCSS, type TemplateResult, nothing } from "lit";
 import { state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import tailwindStyles from "../styles/tailwind.css?inline";
-import { API_BASE_URL } from "../config/api.config";
-
-interface ApiResponse<T> {
-  data: T[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-}
-
-interface NewsItem {
-  _id: string;
-  title: string;
-  content: string;
-  author: string;
-  createdAt: string;
-}
-
-interface TaxItem {
-  _id: string;
-  title: string;
-  amount: number;
-  dueDate: string;
-  status: string;
-}
-
-interface PropertyItem {
-  _id: string;
-  address: string;
-  propertyType: string;
-  details?: string;
-}
-
-interface AppointmentItem {
-  _id: string;
-  department: string;
-  date: string;
-  purpose: string;
-  status: string;
-}
-
-interface RequestItem {
-  _id: string;
-  documentType: string;
-  status: string;
-  adminComment?: string;
-  legalResponseDays: number;
-  createdAt: string;
-}
-
-interface PublicDocumentItem {
-  _id: string;
-  title: string;
-  description?: string;
-  category: string;
-  fileUrl: string;
-}
-
-type TabDataItem = NewsItem | TaxItem | PropertyItem | AppointmentItem | RequestItem | PublicDocumentItem;
-
-const TAB_ENDPOINTS: Record<string, string> = {
-  stiri: "news",
-  "formulare-tip": "public-documents",
-  programari: "appointments",
-  proprietati: "properties",
-  cereri: "requests",
-  "taxe-impozite": "taxes",
-};
+import { API_BASE_URL, assetUrl } from "../config/api.config";
+import {
+  type ApiResponse,
+  type AppointmentItem,
+  type CitizenItem,
+  type DataTabId,
+  type NewsItem,
+  type PropertyItem,
+  type PublicDocumentItem,
+  type RequestItem,
+  type TabDataMap,
+  type TaxItem,
+  TAB_ENDPOINTS,
+} from "../types/pmsb.types";
 
 const HOME_CONTENT = html`
   <section class="max-w-3xl">
@@ -111,11 +55,45 @@ const TABS: { id: string; label: string; isStatic?: boolean }[] = [
   { id: "stiri", label: "Stiri" },
   { id: "formulare-tip", label: "Formulare Tip" },
   { id: "programari", label: "Programari" },
-  { id: "date-personale", label: "Date personale", isStatic: true },
+  { id: "date-personale", label: "Date personale" },
   { id: "proprietati", label: "Proprietati" },
   { id: "cereri", label: "Cereri" },
   { id: "taxe-impozite", label: "Taxe si Impozite" },
 ];
+
+const PROPERTY_TYPE_LABELS: Record<PropertyItem["propertyType"], string> = {
+  house: "Casă",
+  land: "Teren",
+  car: "Autovehicul",
+};
+
+const APPOINTMENT_STATUS_LABELS: Record<AppointmentItem["status"], string> = {
+  scheduled: "Programat",
+  completed: "Finalizat",
+  cancelled: "Anulat",
+};
+
+const APPOINTMENT_STATUS_COLORS: Record<AppointmentItem["status"], string> = {
+  scheduled: "bg-blue-100 text-blue-700",
+  completed: "bg-green-100 text-green-700",
+  cancelled: "bg-red-100 text-red-700",
+};
+
+const REQUEST_STATUS_LABELS: Record<RequestItem["status"], string> = {
+  pending: "În procesare",
+  approved: "Aprobat",
+  rejected: "Respins",
+};
+
+const REQUEST_STATUS_COLORS: Record<RequestItem["status"], string> = {
+  pending: "bg-yellow-100 text-yellow-700",
+  approved: "bg-green-100 text-green-700",
+  rejected: "bg-red-100 text-red-700",
+};
+
+function isDataTabId(tabId: string): tabId is DataTabId {
+  return tabId in TAB_ENDPOINTS;
+}
 
 export class PmsbHome extends LitElement {
   static styles = unsafeCSS(tailwindStyles);
@@ -124,7 +102,7 @@ export class PmsbHome extends LitElement {
   private activeTab = TABS[0].id;
 
   @state()
-  private tabData: TabDataItem[] = [];
+  private tabData: TabDataMap[DataTabId][] = [];
 
   @state()
   private isLoading = false;
@@ -132,9 +110,8 @@ export class PmsbHome extends LitElement {
   @state()
   private errorMessage = "";
 
-  private async fetchTabData(tabId: string): Promise<void> {
+  private async fetchTabData<K extends DataTabId>(tabId: K): Promise<void> {
     const endpoint = TAB_ENDPOINTS[tabId];
-    if (!endpoint) return;
 
     this.isLoading = true;
     this.errorMessage = "";
@@ -142,13 +119,13 @@ export class PmsbHome extends LitElement {
 
     try {
       const response = await fetch(`${API_BASE_URL}/${endpoint}`);
-      
+
       if (!response.ok) {
         this.errorMessage = "Nu s-au putut încărca datele. Vă rugăm încercați din nou.";
         return;
       }
 
-      const result: ApiResponse<TabDataItem> = await response.json();
+      const result: ApiResponse<TabDataMap[K]> = await response.json();
       this.tabData = result.data;
     } catch {
       this.errorMessage = "Eroare de conexiune. Verificați conexiunea la internet.";
@@ -159,122 +136,172 @@ export class PmsbHome extends LitElement {
 
   private handleTabClick(tabId: string): void {
     this.activeTab = tabId;
-    const tab = TABS.find((t) => t.id === tabId);
-    if (tab && !tab.isStatic) {
-      this.fetchTabData(tabId);
+    const clickedTab = TABS.find((t) => t.id === tabId);
+    if (clickedTab && !clickedTab.isStatic && isDataTabId(tabId)) {
+      void this.fetchTabData(tabId);
     }
   }
 
-  private renderListItem(item: TabDataItem): TemplateResult {
-    if ("title" in item && "content" in item && "author" in item) {
-      const news = item as NewsItem;
-      return html`
-        <li class="bg-white rounded-lg border border-slate-200 p-4">
-          <h3 class="font-semibold text-slate-800">${news.title}</h3>
-          <p class="text-slate-600 mt-1 text-sm">${news.content}</p>
-          <p class="text-slate-400 text-xs mt-2">De: ${news.author} | ${new Date(news.createdAt).toLocaleDateString("ro-RO")}</p>
-        </li>
-      `;
-    }
+  private renderNewsItem(news: NewsItem): TemplateResult {
+    return html`
+      <li class="bg-white rounded-lg border border-slate-200 p-4">
+        <h3 class="font-semibold text-slate-800">${news.title}</h3>
+        <p class="text-slate-600 mt-1 text-sm">${news.content}</p>
+        <p class="text-slate-400 text-xs mt-2">De: ${news.author} | ${new Date(news.createdAt).toLocaleDateString("ro-RO")}</p>
+      </li>
+    `;
+  }
 
-    if ("amount" in item && "dueDate" in item) {
-      const tax = item as TaxItem;
-      return html`
-        <li class="bg-white rounded-lg border border-slate-200 p-4 flex justify-between items-center">
+  private renderTaxItem(tax: TaxItem): TemplateResult {
+    return html`
+      <li class="bg-white rounded-lg border border-slate-200 p-4 flex justify-between items-center">
+        <div>
+          <h3 class="font-semibold text-slate-800">${tax.title}</h3>
+          <p class="text-slate-500 text-sm">Scadent: ${new Date(tax.dueDate).toLocaleDateString("ro-RO")}</p>
+        </div>
+        <div class="text-right">
+          <p class="font-bold text-lg">${tax.amount} RON</p>
+          <span class="text-xs px-2 py-1 rounded ${tax.status === "paid" ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"}">
+            ${tax.status === "paid" ? "Plătit" : "În așteptare"}
+          </span>
+        </div>
+      </li>
+    `;
+  }
+
+  private renderPropertyItem(property: PropertyItem): TemplateResult {
+    return html`
+      <li class="bg-white rounded-lg border border-slate-200 p-4">
+        <div class="flex justify-between items-start">
           <div>
-            <h3 class="font-semibold text-slate-800">${tax.title}</h3>
-            <p class="text-slate-500 text-sm">Scadent: ${new Date(tax.dueDate).toLocaleDateString("ro-RO")}</p>
+            <h3 class="font-semibold text-slate-800">${property.address}</h3>
+            ${property.details ? html`<p class="text-slate-600 text-sm mt-1">${property.details}</p>` : nothing}
           </div>
-          <div class="text-right">
-            <p class="font-bold text-lg">${tax.amount} RON</p>
-            <span class="text-xs px-2 py-1 rounded ${tax.status === "paid" ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"}">
-              ${tax.status === "paid" ? "Plătit" : "În așteptare"}
-            </span>
-          </div>
-        </li>
-      `;
-    }
+          <span class="text-xs px-2 py-1 bg-slate-100 text-slate-600 rounded">${PROPERTY_TYPE_LABELS[property.propertyType]}</span>
+        </div>
+      </li>
+    `;
+  }
 
-    if ("address" in item && "propertyType" in item) {
-      const prop = item as PropertyItem;
-      const typeLabels: Record<string, string> = { house: "Casă", land: "Teren", car: "Autovehicul" };
-      return html`
-        <li class="bg-white rounded-lg border border-slate-200 p-4">
-          <div class="flex justify-between items-start">
-            <div>
-              <h3 class="font-semibold text-slate-800">${prop.address}</h3>
-              ${prop.details ? html`<p class="text-slate-600 text-sm mt-1">${prop.details}</p>` : nothing}
-            </div>
-            <span class="text-xs px-2 py-1 bg-slate-100 text-slate-600 rounded">${typeLabels[prop.propertyType] || prop.propertyType}</span>
+  private renderAppointmentItem(appointment: AppointmentItem): TemplateResult {
+    return html`
+      <li class="bg-white rounded-lg border border-slate-200 p-4">
+        <div class="flex justify-between items-start">
+          <div>
+            <h3 class="font-semibold text-slate-800">${appointment.department}</h3>
+            <p class="text-slate-600 text-sm mt-1">${appointment.purpose}</p>
+            <p class="text-slate-400 text-xs mt-2">${new Date(appointment.date).toLocaleDateString("ro-RO", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
           </div>
-        </li>
-      `;
-    }
+          <span class="text-xs px-2 py-1 rounded ${APPOINTMENT_STATUS_COLORS[appointment.status]}">${APPOINTMENT_STATUS_LABELS[appointment.status]}</span>
+        </div>
+      </li>
+    `;
+  }
 
-    if ("department" in item && "purpose" in item) {
-      const apt = item as AppointmentItem;
-      const statusLabels: Record<string, string> = { scheduled: "Programat", completed: "Finalizat", cancelled: "Anulat" };
-      const statusColors: Record<string, string> = { scheduled: "bg-blue-100 text-blue-700", completed: "bg-green-100 text-green-700", cancelled: "bg-red-100 text-red-700" };
-      return html`
-        <li class="bg-white rounded-lg border border-slate-200 p-4">
-          <div class="flex justify-between items-start">
-            <div>
-              <h3 class="font-semibold text-slate-800">${apt.department}</h3>
-              <p class="text-slate-600 text-sm mt-1">${apt.purpose}</p>
-              <p class="text-slate-400 text-xs mt-2">${new Date(apt.date).toLocaleDateString("ro-RO", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
-            </div>
-            <span class="text-xs px-2 py-1 rounded ${statusColors[apt.status] || "bg-slate-100 text-slate-600"}">${statusLabels[apt.status] || apt.status}</span>
+  private renderCitizenItem(citizen: CitizenItem): TemplateResult {
+    return html`
+      <li class="bg-white rounded-lg border border-slate-200 p-4">
+        <h3 class="font-semibold text-slate-800">${citizen.firstName} ${citizen.lastName}</h3>
+      </li>
+    `;
+  }
+
+  private renderRequestItem(request: RequestItem): TemplateResult {
+    return html`
+      <li class="bg-white rounded-lg border border-slate-200 p-4">
+        <div class="flex justify-between items-start">
+          <div>
+            <h3 class="font-semibold text-slate-800">${request.documentType}</h3>
+            ${request.adminComment ? html`<p class="text-slate-600 text-sm mt-1">${request.adminComment}</p>` : nothing}
+            <p class="text-slate-400 text-xs mt-2">Depus: ${new Date(request.createdAt).toLocaleDateString("ro-RO")} | Răspuns în: ${request.legalResponseDays} zile</p>
           </div>
-        </li>
-      `;
-    }
+          <span class="text-xs px-2 py-1 rounded ${REQUEST_STATUS_COLORS[request.status]}">${REQUEST_STATUS_LABELS[request.status]}</span>
+        </div>
+      </li>
+    `;
+  }
 
-    if ("documentType" in item && "legalResponseDays" in item) {
-      const req = item as RequestItem;
-      const statusLabels: Record<string, string> = { pending: "În procesare", approved: "Aprobat", rejected: "Respins" };
-      const statusColors: Record<string, string> = { pending: "bg-yellow-100 text-yellow-700", approved: "bg-green-100 text-green-700", rejected: "bg-red-100 text-red-700" };
-      return html`
-        <li class="bg-white rounded-lg border border-slate-200 p-4">
-          <div class="flex justify-between items-start">
-            <div>
-              <h3 class="font-semibold text-slate-800">${req.documentType}</h3>
-              ${req.adminComment ? html`<p class="text-slate-600 text-sm mt-1">${req.adminComment}</p>` : nothing}
-              <p class="text-slate-400 text-xs mt-2">Depus: ${new Date(req.createdAt).toLocaleDateString("ro-RO")} | Răspuns în: ${req.legalResponseDays} zile</p>
-            </div>
-            <span class="text-xs px-2 py-1 rounded ${statusColors[req.status] || "bg-slate-100 text-slate-600"}">${statusLabels[req.status] || req.status}</span>
+  private renderPublicDocumentItem(document: PublicDocumentItem): TemplateResult {
+    const downloadUrl = assetUrl(document.fileUrl);
+    return html`
+      <li class="bg-white rounded-lg border border-slate-200 p-4">
+        <div class="flex justify-between items-start gap-3">
+          <div>
+            <h3 class="font-semibold text-slate-800">${document.title}</h3>
+            ${document.description ? html`<p class="text-slate-600 text-sm mt-1">${document.description}</p>` : nothing}
           </div>
-        </li>
-      `;
-    }
+          <span class="text-xs px-2 py-1 bg-slate-100 text-slate-600 rounded shrink-0">${document.category}</span>
+        </div>
+        <a
+          href="${downloadUrl}"
+          download
+          target="_blank"
+          rel="noopener noreferrer"
+          class="mt-3 inline-block px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded hover:bg-blue-700"
+        >
+          Descarcă
+        </a>
+      </li>
+    `;
+  }
 
-    if ("fileUrl" in item && "category" in item) {
-      const doc = item as PublicDocumentItem;
-      return html`
-        <li class="bg-white rounded-lg border border-slate-200 p-4">
-          <div class="flex justify-between items-start">
-            <div>
-              <h3 class="font-semibold text-slate-800">${doc.title}</h3>
-              ${doc.description ? html`<p class="text-slate-600 text-sm mt-1">${doc.description}</p>` : nothing}
-            </div>
-            <span class="text-xs px-2 py-1 bg-slate-100 text-slate-600 rounded">${doc.category}</span>
-          </div>
-        </li>
-      `;
+  private renderDataTabContent(): TemplateResult {
+    switch (this.activeTab as DataTabId) {
+      case "stiri":
+        return html`
+          <ul class="space-y-3 max-w-3xl">
+            ${repeat(this.tabData as NewsItem[], (item) => item._id, (item) => this.renderNewsItem(item))}
+          </ul>
+        `;
+      case "taxe-impozite":
+        return html`
+          <ul class="space-y-3 max-w-3xl">
+            ${repeat(this.tabData as TaxItem[], (item) => item._id, (item) => this.renderTaxItem(item))}
+          </ul>
+        `;
+      case "proprietati":
+        return html`
+          <ul class="space-y-3 max-w-3xl">
+            ${repeat(this.tabData as PropertyItem[], (item) => item._id, (item) => this.renderPropertyItem(item))}
+          </ul>
+        `;
+      case "programari":
+        return html`
+          <ul class="space-y-3 max-w-3xl">
+            ${repeat(this.tabData as AppointmentItem[], (item) => item._id, (item) => this.renderAppointmentItem(item))}
+          </ul>
+        `;
+      case "cereri":
+        return html`
+          <ul class="space-y-3 max-w-3xl">
+            ${repeat(this.tabData as RequestItem[], (item) => item._id, (item) => this.renderRequestItem(item))}
+          </ul>
+        `;
+      case "formulare-tip":
+        return html`
+          <ul class="space-y-3 max-w-3xl">
+            ${repeat(this.tabData as PublicDocumentItem[], (item) => item._id, (item) => this.renderPublicDocumentItem(item))}
+          </ul>
+        `;
+      case "date-personale":
+        return html`
+          <ul class="space-y-3 max-w-3xl">
+            ${repeat(this.tabData as CitizenItem[], (item) => item._id, (item) => this.renderCitizenItem(item))}
+          </ul>
+        `;
     }
-
-    return html`<li class="bg-white rounded-lg border border-slate-200 p-4 text-slate-600">Element necunoscut</li>`;
   }
 
   private renderTabContent(): TemplateResult {
     const tab = TABS.find((t) => t.id === this.activeTab);
-    
+
     if (!tab) return HOME_CONTENT;
-    
+
     if (tab.id === "home") return HOME_CONTENT;
-    
-    if (tab.id === "date-personale") {
-      return html`<p class="py-16 text-center text-xl text-slate-500">Această funcționalitate necesită autentificare.</p>`;
-    }
+
+    // if (tab.id === "date-personale") {
+    //   return html`<p class="py-16 text-center text-xl text-slate-500">Această funcționalitate necesită autentificare.</p>`;
+    // }
 
     if (this.isLoading) {
       return html`<p class="py-16 text-center text-xl text-slate-500">Se încarcă...</p>`;
@@ -288,11 +315,7 @@ export class PmsbHome extends LitElement {
       return html`<p class="py-16 text-center text-xl text-slate-500">Nu există date disponibile.</p>`;
     }
 
-    return html`
-      <ul class="space-y-3 max-w-3xl">
-        ${repeat(this.tabData, (item) => item._id, (item) => this.renderListItem(item))}
-      </ul>
-    `;
+    return this.renderDataTabContent();
   }
 
   render() {
