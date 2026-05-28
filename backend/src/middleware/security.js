@@ -1,6 +1,122 @@
 import mongoose from 'mongoose';
 
-const requestCount = new Map(); // data structure for storing key-value pairs; value is an object containing count and windowStart
+const requestCount = new Map();
+
+const DANGEROUS_PATTERNS = /[\$\{\}]/;
+const MAX_STRING_LENGTH = 1000;
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB for file uploads
+
+/**
+ * Validates that a value is a non-empty string within safe limits and contains no injection patterns.
+ * @param value - The value to validate.
+ * @param maxLength - Maximum allowed length.
+ * @returns true if valid, false otherwise.
+ */
+export function isValidString(value, maxLength = MAX_STRING_LENGTH) {
+    return typeof value === 'string' && 
+           value.trim().length > 0 && 
+           value.length <= maxLength &&
+           !DANGEROUS_PATTERNS.test(value);
+}
+
+/**
+ * Validates that a value is a positive number.
+ * @param value - The value to validate.
+ * @returns true if valid, false otherwise.
+ */
+export function isValidPositiveNumber(value) {
+    return typeof value === 'number' && !isNaN(value) && value >= 0;
+}
+
+/**
+ * Validates that a value is a valid date string.
+ * @param value - The value to validate.
+ * @returns true if valid, false otherwise.
+ */
+export function isValidDate(value) {
+    if (typeof value !== 'string') return false;
+    const date = new Date(value);
+    return !isNaN(date.getTime());
+}
+
+/**
+ * Validates that a value is one of the allowed enum values.
+ * @param value - The value to validate.
+ * @param allowedValues - Array of allowed values.
+ * @returns true if valid, false otherwise.
+ */
+export function isValidEnum(value, allowedValues) {
+    return allowedValues.includes(value);
+}
+
+/**
+ * Encodes URL parameters according to RFC 3986.
+ * @param str - The string to encode.
+ * @returns The percent-encoded string.
+ */
+export function encodeRFC3986(str) {
+    return encodeURIComponent(str).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
+/**
+ * Decodes URL parameters according to RFC 3986.
+ * @param str - The encoded string.
+ * @returns The decoded string.
+ */
+export function decodeRFC3986(str) {
+    try {
+        return decodeURIComponent(str);
+    } catch {
+        return str;
+    }
+}
+
+/**
+ * Creates a validation middleware for request body fields with field allowlists.
+ * @param allowedFields - Array of field names allowed in the request body.
+ * @param requiredFields - Array of field names that must be present (for create operations).
+ * @param validators - Object mapping field names to validation functions.
+ * @returns Express middleware function.
+ */
+export function validateRequestBody(allowedFields, requiredFields = [], validators = {}) {
+    return function(req, res, next) {
+        if (!req.body || typeof req.body !== 'object') {
+            console.log(`[VALIDATION] Invalid request body from IP ${req.ip}`);
+            return res.status(400).json({ error: 'Invalid request format.' });
+        }
+
+        const sanitizedBody = {};
+        
+        for (const field of requiredFields) {
+            if (req.body[field] === undefined || req.body[field] === null || req.body[field] === '') {
+                console.log(`[VALIDATION] Missing required field '${field}' from IP ${req.ip}`);
+                return res.status(400).json({ error: 'Missing required fields.' });
+            }
+        }
+
+        for (const [key, value] of Object.entries(req.body)) {
+            if (!allowedFields.includes(key)) {
+                console.log(`[VALIDATION] Blocked disallowed field '${key}' from IP ${req.ip}`);
+                continue;
+            }
+
+            if (typeof value === 'string' && DANGEROUS_PATTERNS.test(value)) {
+                console.log(`[SECURITY] Blocked dangerous pattern in field '${key}' from IP ${req.ip}`);
+                return res.status(400).json({ error: 'Invalid input detected.' });
+            }
+
+            if (validators[key] && !validators[key](value)) {
+                console.log(`[VALIDATION] Invalid value for field '${key}' from IP ${req.ip}`);
+                return res.status(400).json({ error: 'Invalid field values.' });
+            }
+
+            sanitizedBody[key] = value;
+        }
+
+        req.sanitizedBody = sanitizedBody;
+        next();
+    };
+} // data structure for storing key-value pairs; value is an object containing count and windowStart
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // time window for rate limiting (1 minute)
 const RATE_LIMIT_MAX_REQUESTS = 100; // maximum number of requests allowed within the time window
 
