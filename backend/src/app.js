@@ -9,7 +9,7 @@ app.use(hideStackInfo);
 
 const corsOptions = {
     origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
-    methods: ['GET'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
     allowedHeaders: ['Content-Type'],
     credentials: false
 };
