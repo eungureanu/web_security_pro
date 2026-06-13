@@ -27,6 +27,27 @@ export async function showAllCitizens(req, res, next) {
     }
 }
 
+export async function showOwnCitizenData(req, res, next) {
+    try {
+        const citizenId = req.user.citizenId;
+
+        if (!citizenId) {
+            return res.status(404).json({ error: 'No citizen record linked to this account.' });
+        }
+
+        const citizen = await Citizen.findById(citizenId)
+            .select('_id firstName lastName CNP idCardNumber address phone');
+
+        if (!citizen) {
+            return res.status(404).json({ error: 'Citizen record not found.' });
+        }
+
+        res.json({ data: citizen });
+    } catch (err) {
+        next(err);
+    }
+}
+
 export async function createCitizen(req, res, next) {
     try {
         const { firstName, lastName, CNP, idCardNumber, address, phone } = req.sanitizedBody;
@@ -63,6 +84,15 @@ export async function updateCitizen(req, res, next) {
         const { id } = req.params;
         const updateData = req.sanitizedBody;
         
+        if (req.user.role === 'citizen') {
+            if (req.user.citizenId?.toString() !== id) {
+                console.log(`[AUTH] Citizen ${req.user.userId} attempted to update another citizen's data (${id}) from IP ${req.ip}`);
+                return res.status(403).json({ error: 'Access denied.' });
+            }
+        } else if (req.user.role !== 'super_admin') {
+            return res.status(403).json({ error: 'Access denied.' });
+        }
+        
         if (Object.keys(updateData).length === 0) {
             return res.status(400).json({ error: 'No valid fields to update.' });
         }
@@ -77,7 +107,7 @@ export async function updateCitizen(req, res, next) {
             return res.status(404).json({ error: 'Resource not found.' });
         }
         
-        console.log(`[UPDATE] Citizen ${id} updated from IP ${req.ip}`);
+        console.log(`[UPDATE] Citizen ${id} updated by user ${req.user.userId} from IP ${req.ip}`);
         
         res.json({ data: updated });
     } catch (err) {

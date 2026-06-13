@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
 
 const requestCount = new Map();
+const loginAttempts = new Map();
 
 const DANGEROUS_VALUE_PATTERN = /[\$\{\}]/;
 const DANGEROUS_KEY_PATTERN = /[\$\{\}.\[\]]/;
@@ -403,4 +405,167 @@ export function validatePagination(req, res, next) {
     };
 
     next();
+}
+
+const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 5;
+
+/**
+ * Stricter rate limiting specifically for the login endpoint.
+ * Limits failed login attempts to prevent brute-force attacks.
+ * @param req - The Express request object.
+ * @param res - The Express response object.
+ * @param next - The next middleware function.
+ */
+export function limitLoginRate(req, res, next) {
+    const ip = req.ip || req.connection.remoteAddress;
+    const now = Date.now();
+
+    if (!loginAttempts.has(ip)) {
+        loginAttempts.set(ip, { count: 1, windowStart: now });
+        return next();
+    }
+
+    const attempt = loginAttempts.get(ip);
+
+    if (now - attempt.windowStart > LOGIN_RATE_LIMIT_WINDOW_MS) {
+        loginAttempts.set(ip, { count: 1, windowStart: now });
+        return next();
+    }
+
+    attempt.count++;
+
+    if (attempt.count > LOGIN_RATE_LIMIT_MAX_ATTEMPTS) {
+        console.log(`[AUTH_RATE_LIMIT] IP ${ip} exceeded login attempt limit at ${new Date().toISOString()}`);
+        return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    }
+
+    next();
+}
+
+/**
+ * Resets login attempt counter for an IP after successful login.
+ * @param ip - The IP address to reset.
+ */
+export function resetLoginAttempts(ip) {
+    loginAttempts.delete(ip);
+}
+
+function getJwtSecret() {
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+        throw new Error('JWT_SECRET environment variable is not set');
+    }
+    return secret;
+}
+
+/**
+ * Authentication middleware that verifies JWT tokens.
+ * Attaches the decoded user payload to req.user if valid.
+ * @param req - The Express request object.
+ * @param res - The Express response object.
+ * @param next - The next middleware function.
+ */
+export function requireAuth(req, res, next) {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ error: 'Authentication required.' });
+    }
+
+    const token = authHeader.slice(7);
+
+    try {
+        const decoded = jwt.verify(token, getJwtSecret());
+        req.user = decoded;
+        next();
+    } catch (err) {
+        if (err.name === 'TokenExpiredError') {
+            return res.status(401).json({ error: 'Session expired. Please log in again.' });
+        }
+        console.log(`[AUTH] Invalid token from IP ${req.ip}: ${err.message}`);
+        return res.status(401).json({ error: 'Invalid authentication.' });
+    }
+}
+
+/**
+ * Optional authentication middleware that attaches user info if token is present,
+ * but allows the request to proceed even without authentication.
+ * @param req - The Express request object.
+ * @param res - The Express response object.
+ * @param next - The next middleware function.
+ */
+export function optionalAuth(req, res, next) {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        req.user = null;
+        return next();
+    }
+
+    const token = authHeader.slice(7);
+
+    try {
+        const decoded = jwt.verify(token, getJwtSecret());
+        req.user = decoded;
+    } catch {
+        req.user = null;
+    }
+
+    next();
+}
+
+/**
+ * Authorization middleware factory that restricts access to specific roles.
+ * Must be used after requireAuth middleware.
+ * @param allowedRoles - Array of role names that are allowed to access the route.
+ * @returns Express middleware function.
+ */
+export function requireRole(...allowedRoles) {
+    return function(req, res, next) {
+        if (!req.user) {
+            return res.status(401).json({ error: 'Authentication required.' });
+        }
+
+        if (!allowedRoles.includes(req.user.role)) {
+            console.log(`[AUTH] Access denied for user ${req.user.userId} (role: ${req.user.role}) to resource requiring ${allowedRoles.join(', ')} from IP ${req.ip}`);
+            return res.status(403).json({ error: 'Access denied.' });
+        }
+
+        next();
+    };
+}
+
+/**
+ * Middleware to verify that the logged-in citizen user owns the resource.
+ * For staff roles (registry, taxes, super_admin), ownership check is skipped based on their permissions.
+ * @param getCitizenIdFromReq - Function to extract the citizenId from the request.
+ * @param staffRolesAllowed - Array of staff roles that bypass ownership check for this resource.
+ * @returns Express middleware function.
+ */
+export function requireOwnership(getCitizenIdFromReq, staffRolesAllowed = ['super_admin']) {
+    return async function(req, res, next) {
+        if (!req.user) {
+            return res.status(401).json({ error: 'Authentication required.' });
+        }
+
+        if (staffRolesAllowed.includes(req.user.role)) {
+            return next();
+        }
+
+        if (req.user.role === 'citizen') {
+            const resourceCitizenId = await getCitizenIdFromReq(req);
+            
+            if (!resourceCitizenId) {
+                return res.status(404).json({ error: 'Resource not found.' });
+            }
+
+            if (resourceCitizenId.toString() !== req.user.citizenId?.toString()) {
+                console.log(`[AUTH] Ownership violation: user ${req.user.userId} attempted to access resource belonging to citizen ${resourceCitizenId} from IP ${req.ip}`);
+                return res.status(403).json({ error: 'Access denied.' });
+            }
+        }
+
+        next();
+    };
 }

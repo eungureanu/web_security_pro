@@ -3,7 +3,14 @@ import { Appointment } from '../models/appointment.model.js';
 export async function showAllAppointments(req, res, next) {
     try {
         const { limit, skip } = req.pagination;
-        const { citizenId } = req.query;
+        let { citizenId } = req.query;
+
+        if (req.user.role === 'citizen') {
+            citizenId = req.user.citizenId;
+            if (!citizenId) {
+                return res.status(403).json({ error: 'No citizen record linked to this account.' });
+            }
+        }
 
         const filter = citizenId ? { citizenId } : {};
 
@@ -32,7 +39,14 @@ export async function showAllAppointments(req, res, next) {
 
 export async function createAppointment(req, res, next) {
     try {
-        const { citizenId, department, date, purpose, status } = req.sanitizedBody;
+        let { citizenId, department, date, purpose, status } = req.sanitizedBody;
+        
+        if (req.user.role === 'citizen') {
+            citizenId = req.user.citizenId;
+            if (!citizenId) {
+                return res.status(403).json({ error: 'No citizen record linked to this account.' });
+            }
+        }
         
         const appointment = new Appointment({ 
             citizenId, 
@@ -43,7 +57,7 @@ export async function createAppointment(req, res, next) {
         });
         const saved = await appointment.save();
         
-        console.log(`[CREATE] Appointment created with ID ${saved._id} from IP ${req.ip}`);
+        console.log(`[CREATE] Appointment created with ID ${saved._id} by user ${req.user.userId} from IP ${req.ip}`);
         
         res.status(201).json({
             data: {
@@ -65,6 +79,19 @@ export async function updateAppointment(req, res, next) {
         const { id } = req.params;
         const updateData = req.sanitizedBody;
         
+        const existing = await Appointment.findById(id).select('citizenId');
+        if (!existing) {
+            return res.status(404).json({ error: 'Resource not found.' });
+        }
+        
+        if (req.user.role === 'citizen') {
+            if (existing.citizenId.toString() !== req.user.citizenId?.toString()) {
+                console.log(`[AUTH] Citizen ${req.user.userId} attempted to update another citizen's appointment (${id}) from IP ${req.ip}`);
+                return res.status(403).json({ error: 'Access denied.' });
+            }
+            delete updateData.citizenId;
+        }
+        
         if (Object.keys(updateData).length === 0) {
             return res.status(400).json({ error: 'No valid fields to update.' });
         }
@@ -75,11 +102,7 @@ export async function updateAppointment(req, res, next) {
             { new: true, runValidators: true }
         ).select('citizenId department date purpose status');
         
-        if (!updated) {
-            return res.status(404).json({ error: 'Resource not found.' });
-        }
-        
-        console.log(`[UPDATE] Appointment ${id} updated from IP ${req.ip}`);
+        console.log(`[UPDATE] Appointment ${id} updated by user ${req.user.userId} from IP ${req.ip}`);
         
         res.json({ data: updated });
     } catch (err) {

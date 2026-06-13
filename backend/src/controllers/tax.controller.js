@@ -3,7 +3,14 @@ import { Tax } from '../models/tax.model.js';
 export async function showAllTaxes(req, res, next) {
     try {
         const { limit, skip } = req.pagination;
-        const { citizenId } = req.query;
+        let { citizenId } = req.query;
+
+        if (req.user.role === 'citizen') {
+            citizenId = req.user.citizenId;
+            if (!citizenId) {
+                return res.status(403).json({ error: 'No citizen record linked to this account.' });
+            }
+        }
 
         const filter = citizenId ? { citizenId } : {};
 

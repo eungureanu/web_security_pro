@@ -3,7 +3,14 @@ import { Request } from '../models/request.model.js';
 export async function showAllRequests(req, res, next) {
     try {
         const { limit, skip } = req.pagination;
-        const { citizenId } = req.query;
+        let { citizenId } = req.query;
+
+        if (req.user.role === 'citizen') {
+            citizenId = req.user.citizenId;
+            if (!citizenId) {
+                return res.status(403).json({ error: 'No citizen record linked to this account.' });
+            }
+        }
 
         const filter = citizenId ? { citizenId } : {};
 
@@ -32,7 +39,16 @@ export async function showAllRequests(req, res, next) {
 
 export async function createRequest(req, res, next) {
     try {
-        const { citizenId, documentType, proofFiles, status, adminComment, legalResponseDays } = req.sanitizedBody;
+        let { citizenId, documentType, proofFiles, status, adminComment, legalResponseDays } = req.sanitizedBody;
+        
+        if (req.user.role === 'citizen') {
+            citizenId = req.user.citizenId;
+            if (!citizenId) {
+                return res.status(403).json({ error: 'No citizen record linked to this account.' });
+            }
+            status = 'pending';
+            adminComment = null;
+        }
         
         const request = new Request({ 
             citizenId, 
@@ -44,7 +60,7 @@ export async function createRequest(req, res, next) {
         });
         const saved = await request.save();
         
-        console.log(`[CREATE] Request created with ID ${saved._id} from IP ${req.ip}`);
+        console.log(`[CREATE] Request created with ID ${saved._id} by user ${req.user.userId} from IP ${req.ip}`);
         
         res.status(201).json({
             data: {

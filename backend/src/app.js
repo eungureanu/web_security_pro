@@ -16,7 +16,7 @@ app.use(removePoweredByHeader);
 const corsOptions = {
     origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
-    allowedHeaders: ['Content-Type'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: false
 };
 app.use(cors(corsOptions));
