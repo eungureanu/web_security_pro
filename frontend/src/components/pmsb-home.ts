@@ -2,7 +2,7 @@ import { LitElement, html, unsafeCSS, type TemplateResult, nothing } from "lit";
 import { state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import tailwindStyles from "../styles/tailwind.css?inline";
-import { API_BASE_URL, assetUrl } from "../config/api.config";
+import { apiUrl, assetUrl } from "../config/api.config";
 import {
   type ApiResponse,
   type ApiSingleResponse,
@@ -141,7 +141,7 @@ export class PmsbHome extends LitElement {
     this.tabData = [];
 
     try {
-      const response = await fetch(`${API_BASE_URL}/${endpoint}`);
+      const response = await fetch(apiUrl(endpoint));
 
       if (!response.ok) {
         this.errorMessage = "Nu s-au putut încărca datele. Vă rugăm încercați din nou.";
@@ -159,7 +159,7 @@ export class PmsbHome extends LitElement {
 
   private async fetchCitizens(): Promise<void> {
     try {
-      const response = await fetch(`${API_BASE_URL}/citizens`);
+      const response = await fetch(apiUrl("citizens"));
       if (response.ok) {
         const result: ApiResponse<CitizenItem> = await response.json();
         this.citizens = result.data;
@@ -172,7 +172,7 @@ export class PmsbHome extends LitElement {
   private async createItem<T>(endpoint: string, data: T): Promise<boolean> {
     this.isSubmitting = true;
     try {
-      const response = await fetch(`${API_BASE_URL}/${endpoint}`, {
+      const response = await fetch(apiUrl(endpoint), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -196,7 +196,7 @@ export class PmsbHome extends LitElement {
   private async updateItem<T>(endpoint: string, id: string, data: T): Promise<boolean> {
     this.isSubmitting = true;
     try {
-      const response = await fetch(`${API_BASE_URL}/${endpoint}/${id}`, {
+      const response = await fetch(apiUrl(endpoint, id), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -224,7 +224,7 @@ export class PmsbHome extends LitElement {
 
     this.isSubmitting = true;
     try {
-      const response = await fetch(`${API_BASE_URL}/${endpoint}/${id}`, {
+      const response = await fetch(apiUrl(endpoint, id), {
         method: "DELETE",
       });
 
