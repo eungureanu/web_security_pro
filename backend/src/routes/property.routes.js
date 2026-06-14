@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { validateObjectId, validateRequestBody, isValidString, isValidEnum } from '../middleware/security.js';
+import { validateObjectId, validateRequestBody, isValidString, isValidEnum, requireAuth, requireRole } from '../middleware/security.js';
 import { showAllProperties, createProperty, updateProperty, deleteProperty } from '../controllers/property.controller.js';
 
 const router = Router();
@@ -14,20 +14,30 @@ const PROPERTY_VALIDATORS = {
     details: (v) => !v || isValidString(v, 1000)
 };
 
-router.get('/', validateObjectId('citizenId'), showAllProperties);
+router.get('/',
+    requireAuth,
+    validateObjectId('citizenId'),
+    showAllProperties
+);
 
 router.post('/',
+    requireAuth,
+    requireRole('registry', 'super_admin'),
     validateRequestBody(PROPERTY_ALLOWED_FIELDS, PROPERTY_REQUIRED_FIELDS, PROPERTY_VALIDATORS),
     createProperty
 );
 
 router.put('/:id',
+    requireAuth,
+    requireRole('registry', 'super_admin'),
     validateObjectId('id'),
     validateRequestBody(PROPERTY_ALLOWED_FIELDS, [], PROPERTY_VALIDATORS),
     updateProperty
 );
 
 router.delete('/:id',
+    requireAuth,
+    requireRole('registry', 'super_admin'),
     validateObjectId('id'),
     deleteProperty
 );

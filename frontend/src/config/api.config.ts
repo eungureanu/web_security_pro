@@ -35,13 +35,13 @@ export function apiUrl(
   id?: string,
   query?: Record<string, string | number | undefined>
 ): string {
-  const pathParts = [endpoint];
+  const pathSegments = endpoint.split('/').filter(Boolean);
 
   if (id !== undefined) {
-    pathParts.push(id);
+    pathSegments.push(id);
   }
 
-  const encodedPath = pathParts.map(encodeRFC3986).join('/');
+  const encodedPath = pathSegments.map(encodeRFC3986).join('/');
   return `${API_BASE_URL}/${encodedPath}${buildQueryString(query ?? {})}`;
 }
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { validateObjectId, validateRequestBody, isValidString, isValidPositiveNumber, isValidDate, isValidEnum } from '../middleware/security.js';
+import { validateObjectId, validateRequestBody, isValidString, isValidPositiveNumber, isValidDate, isValidEnum, requireAuth, requireRole } from '../middleware/security.js';
 import { showAllTaxes, createTax, updateTax, deleteTax } from '../controllers/tax.controller.js';
 
 const router = Router();
@@ -16,20 +16,30 @@ const TAX_VALIDATORS = {
     status: (v) => isValidEnum(v, ['pending', 'paid'])
 };
 
-router.get('/', validateObjectId('citizenId'), showAllTaxes);
+router.get('/',
+    requireAuth,
+    validateObjectId('citizenId'),
+    showAllTaxes
+);
 
 router.post('/',
+    requireAuth,
+    requireRole('taxes', 'super_admin'),
     validateRequestBody(TAX_ALLOWED_FIELDS, TAX_REQUIRED_FIELDS, TAX_VALIDATORS),
     createTax
 );
 
 router.put('/:id',
+    requireAuth,
+    requireRole('taxes', 'super_admin'),
     validateObjectId('id'),
     validateRequestBody(TAX_ALLOWED_FIELDS, [], TAX_VALIDATORS),
     updateTax
 );
 
 router.delete('/:id',
+    requireAuth,
+    requireRole('taxes', 'super_admin'),
     validateObjectId('id'),
     deleteTax
 );

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { validateObjectId, validateRequestBody, isValidString, isValidPositiveNumber, isValidEnum } from '../middleware/security.js';
+import { validateObjectId, validateRequestBody, isValidString, isValidPositiveNumber, isValidEnum, requireAuth, requireRole } from '../middleware/security.js';
 import { showAllRequests, createRequest, updateRequest, deleteRequest } from '../controllers/request.controller.js';
 
 const router = Router();
@@ -16,20 +16,30 @@ const REQUEST_VALIDATORS = {
     legalResponseDays: (v) => isValidPositiveNumber(v) && v >= 1
 };
 
-router.get('/', validateObjectId('citizenId'), showAllRequests);
+router.get('/',
+    requireAuth,
+    validateObjectId('citizenId'),
+    showAllRequests
+);
 
 router.post('/',
+    requireAuth,
+    requireRole('citizen', 'registry', 'super_admin'),
     validateRequestBody(REQUEST_ALLOWED_FIELDS, REQUEST_REQUIRED_FIELDS, REQUEST_VALIDATORS),
     createRequest
 );
 
 router.put('/:id',
+    requireAuth,
+    requireRole('registry', 'super_admin'),
     validateObjectId('id'),
     validateRequestBody(REQUEST_ALLOWED_FIELDS, [], REQUEST_VALIDATORS),
     updateRequest
 );
 
 router.delete('/:id',
+    requireAuth,
+    requireRole('registry', 'super_admin'),
     validateObjectId('id'),
     deleteRequest
 );

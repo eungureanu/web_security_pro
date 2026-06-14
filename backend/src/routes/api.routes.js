@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { decodeUrlParams, validatePagination, sanitizeQueryParams } from '../middleware/security.js';
+import authRoutes from './auth.routes.js';
 import newsRoutes from './news.routes.js';
 import taxRoutes from './tax.routes.js';
 import propertyRoutes from './property.routes.js';
@@ -14,6 +15,9 @@ const router = Router();
 router.use(decodeUrlParams);
 router.use(sanitizeQueryParams);
 router.use(validatePagination);
+
+// authentication routes (login, register, me)
+router.use('/auth', authRoutes);
 
 // the routes are defined in the respective files
 router.use('/news', newsRoutes);

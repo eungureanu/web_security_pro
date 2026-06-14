@@ -3,6 +3,8 @@ import { state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import tailwindStyles from "../styles/tailwind.css?inline";
 import { apiUrl, assetUrl } from "../config/api.config";
+import { authService, type AuthState, type UserRole } from "../services/auth.service";
+import "./pmsb-login";
 import {
   type ApiResponse,
   type ApiSingleResponse,
@@ -61,15 +63,23 @@ const HOME_CONTENT = html`
   </section>
 `;
 
-const TABS: { id: string; label: string; isStatic?: boolean }[] = [
-  { id: "home", label: "Home", isStatic: true },
-  { id: "stiri", label: "Stiri" },
-  { id: "formulare-tip", label: "Formulare Tip" },
-  { id: "programari", label: "Programari" },
-  { id: "date-personale", label: "Date personale" },
-  { id: "proprietati", label: "Proprietati" },
-  { id: "cereri", label: "Cereri" },
-  { id: "taxe-impozite", label: "Taxe si Impozite" },
+interface TabDefinition {
+  id: string;
+  label: string;
+  isStatic?: boolean;
+  isPublic?: boolean;
+  allowedRoles?: UserRole[];
+}
+
+const TABS: TabDefinition[] = [
+  { id: "home", label: "Home", isStatic: true, isPublic: true },
+  { id: "stiri", label: "Stiri", isPublic: true },
+  { id: "formulare-tip", label: "Formulare Tip", isPublic: true },
+  { id: "programari", label: "Programari", allowedRoles: ["citizen", "registry", "taxes", "super_admin"] },
+  { id: "date-personale", label: "Date personale", allowedRoles: ["citizen", "super_admin"] },
+  { id: "proprietati", label: "Proprietati", allowedRoles: ["citizen", "registry", "taxes", "super_admin"] },
+  { id: "cereri", label: "Cereri", allowedRoles: ["citizen", "registry", "taxes", "super_admin"] },
+  { id: "taxe-impozite", label: "Taxe si Impozite", allowedRoles: ["citizen", "registry", "taxes", "super_admin"] },
 ];
 
 const PROPERTY_TYPE_LABELS: Record<PropertyItem["propertyType"], string> = {
@@ -133,23 +143,83 @@ export class PmsbHome extends LitElement {
   @state()
   private citizens: CitizenItem[] = [];
 
+  @state()
+  private authState: AuthState = authService.getState();
+
+  @state()
+  private showLoginModal = false;
+
+  private unsubscribeAuth: (() => void) | null = null;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.unsubscribeAuth = authService.subscribe((state) => {
+      this.authState = state;
+      if (!state.isAuthenticated && this.requiresAuth(this.activeTab)) {
+        this.activeTab = "home";
+      }
+    });
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.unsubscribeAuth?.();
+  }
+
+  private requiresAuth(tabId: string): boolean {
+    const tab = TABS.find(t => t.id === tabId);
+    return tab ? !tab.isPublic : false;
+  }
+
+  private canAccessTab(tab: TabDefinition): boolean {
+    if (tab.isPublic) return true;
+    if (!this.authState.isAuthenticated) return false;
+    if (!tab.allowedRoles) return true;
+    return tab.allowedRoles.includes(this.authState.user!.role);
+  }
+
+  private getVisibleTabs(): TabDefinition[] {
+    return TABS.filter(tab => this.canAccessTab(tab));
+  }
+
   private async fetchTabData<K extends DataTabId>(tabId: K): Promise<void> {
     const endpoint = TAB_ENDPOINTS[tabId];
+    const tab = TABS.find(t => t.id === tabId);
+    const isPublic = tab?.isPublic ?? false;
 
     this.isLoading = true;
     this.errorMessage = "";
     this.tabData = [];
 
     try {
-      const response = await fetch(apiUrl(endpoint));
+      let url = apiUrl(endpoint);
+      
+      if (tabId === "date-personale" && this.authState.user?.role === "citizen") {
+        url = apiUrl("citizens/me");
+      }
+
+      const response = isPublic 
+        ? await fetch(url)
+        : await authService.fetchWithAuth(url);
+
+      if (response.status === 401) {
+        this.errorMessage = "Sesiunea a expirat. Vă rugăm să vă reconectați.";
+        this.showLoginModal = true;
+        return;
+      }
 
       if (!response.ok) {
         this.errorMessage = "Nu s-au putut încărca datele. Vă rugăm încercați din nou.";
         return;
       }
 
-      const result: ApiResponse<TabDataMap[K]> = await response.json();
-      this.tabData = result.data;
+      const result = await response.json();
+      
+      if (tabId === "date-personale" && this.authState.user?.role === "citizen") {
+        this.tabData = [result.data];
+      } else {
+        this.tabData = result.data;
+      }
     } catch {
       this.errorMessage = "Eroare de conexiune. Verificați conexiunea la internet.";
     } finally {
@@ -158,8 +228,13 @@ export class PmsbHome extends LitElement {
   }
 
   private async fetchCitizens(): Promise<void> {
+    if (!authService.canViewAllCitizens()) {
+      this.citizens = [];
+      return;
+    }
+    
     try {
-      const response = await fetch(apiUrl("citizens"));
+      const response = await authService.fetchWithAuth(apiUrl("citizens"));
       if (response.ok) {
         const result: ApiResponse<CitizenItem> = await response.json();
         this.citizens = result.data;
@@ -172,11 +247,17 @@ export class PmsbHome extends LitElement {
   private async createItem<T>(endpoint: string, data: T): Promise<boolean> {
     this.isSubmitting = true;
     try {
-      const response = await fetch(apiUrl(endpoint), {
+      const response = await authService.fetchWithAuth(apiUrl(endpoint), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
+
+      if (response.status === 401) {
+        this.errorMessage = "Sesiunea a expirat. Vă rugăm să vă reconectați.";
+        this.showLoginModal = true;
+        return false;
+      }
 
       if (!response.ok) {
         const error = await response.json();
@@ -196,11 +277,17 @@ export class PmsbHome extends LitElement {
   private async updateItem<T>(endpoint: string, id: string, data: T): Promise<boolean> {
     this.isSubmitting = true;
     try {
-      const response = await fetch(apiUrl(endpoint, id), {
+      const response = await authService.fetchWithAuth(apiUrl(endpoint, id), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
+
+      if (response.status === 401) {
+        this.errorMessage = "Sesiunea a expirat. Vă rugăm să vă reconectați.";
+        this.showLoginModal = true;
+        return false;
+      }
 
       if (!response.ok) {
         const error = await response.json();
@@ -224,9 +311,15 @@ export class PmsbHome extends LitElement {
 
     this.isSubmitting = true;
     try {
-      const response = await fetch(apiUrl(endpoint, id), {
+      const response = await authService.fetchWithAuth(apiUrl(endpoint, id), {
         method: "DELETE",
       });
+
+      if (response.status === 401) {
+        this.errorMessage = "Sesiunea a expirat. Vă rugăm să vă reconectați.";
+        this.showLoginModal = true;
+        return false;
+      }
 
       if (!response.ok) {
         const error = await response.json();
@@ -391,22 +484,99 @@ export class PmsbHome extends LitElement {
     }
   }
 
-  private renderActionButtons(item: AnyItem): TemplateResult {
+  private canEdit(): boolean {
+    if (!this.authState.isAuthenticated) return false;
+    
+    switch (this.activeTab) {
+      case "stiri":
+        return authService.canEditNews();
+      case "formulare-tip":
+        return authService.canEditPublicDocuments();
+      case "taxe-impozite":
+        return authService.canEditTaxes();
+      case "proprietati":
+        return authService.canEditProperties();
+      case "programari":
+        return authService.canEditAppointments();
+      case "cereri":
+        return authService.canEditRequests();
+      case "date-personale":
+        return authService.canEditCitizens();
+      default:
+        return false;
+    }
+  }
+
+  private canDelete(): boolean {
+    if (!this.authState.isAuthenticated) return false;
+    
+    switch (this.activeTab) {
+      case "stiri":
+      case "formulare-tip":
+        return authService.isEmployee();
+      case "taxe-impozite":
+        return authService.canEditTaxes();
+      case "proprietati":
+        return authService.canEditProperties();
+      case "programari":
+        return authService.canDeleteAppointment();
+      case "cereri":
+        return authService.canEditRequests();
+      case "date-personale":
+        return authService.canDeleteCitizen();
+      default:
+        return false;
+    }
+  }
+
+  private canCreate(): boolean {
+    if (!this.authState.isAuthenticated) return false;
+    
+    switch (this.activeTab) {
+      case "stiri":
+        return authService.canEditNews();
+      case "formulare-tip":
+        return authService.canEditPublicDocuments();
+      case "taxe-impozite":
+        return authService.canEditTaxes();
+      case "proprietati":
+        return authService.canCreateProperty();
+      case "programari":
+        return authService.canCreateAppointment();
+      case "cereri":
+        return authService.canCreateRequest();
+      case "date-personale":
+        return authService.canCreateCitizen();
+      default:
+        return false;
+    }
+  }
+
+  private renderActionButtons(item: AnyItem): TemplateResult | typeof nothing {
+    const showEdit = this.canEdit();
+    const showDelete = this.canDelete();
+    
+    if (!showEdit && !showDelete) return nothing;
+
     return html`
       <div class="flex gap-2 mt-3">
-        <button
-          @click=${() => this.openEditForm(item)}
-          class="px-3 py-1 text-sm font-medium text-blue-600 bg-blue-50 rounded hover:bg-blue-100 transition-colors"
-        >
-          Editează
-        </button>
-        <button
-          @click=${() => this.handleDelete(item._id)}
-          class="px-3 py-1 text-sm font-medium text-red-600 bg-red-50 rounded hover:bg-red-100 transition-colors"
-          ?disabled=${this.isSubmitting}
-        >
-          Șterge
-        </button>
+        ${showEdit ? html`
+          <button
+            @click=${() => this.openEditForm(item)}
+            class="px-3 py-1 text-sm font-medium text-blue-600 bg-blue-50 rounded hover:bg-blue-100 transition-colors"
+          >
+            Editează
+          </button>
+        ` : nothing}
+        ${showDelete ? html`
+          <button
+            @click=${() => this.handleDelete(item._id)}
+            class="px-3 py-1 text-sm font-medium text-red-600 bg-red-50 rounded hover:bg-red-100 transition-colors"
+            ?disabled=${this.isSubmitting}
+          >
+            Șterge
+          </button>
+        ` : nothing}
       </div>
     `;
   }
@@ -847,7 +1017,9 @@ export class PmsbHome extends LitElement {
     }
   }
 
-  private renderAddButton(): TemplateResult {
+  private renderAddButton(): TemplateResult | typeof nothing {
+    if (!this.canCreate()) return nothing;
+    
     return html`
       <button
         @click=${() => this.openCreateForm()}
@@ -1073,19 +1245,73 @@ export class PmsbHome extends LitElement {
     return this.renderDataTabContent();
   }
 
+  private handleLoginSuccess(): void {
+    this.showLoginModal = false;
+    if (isDataTabId(this.activeTab) && !TABS.find(t => t.id === this.activeTab)?.isPublic) {
+      void this.fetchTabData(this.activeTab);
+    }
+  }
+
+  private handleLoginCancel(): void {
+    this.showLoginModal = false;
+  }
+
+  private handleLogout(): void {
+    authService.logout();
+    this.activeTab = "home";
+  }
+
+  private renderAuthButtons(): TemplateResult {
+    if (this.authState.isAuthenticated) {
+      const roleLabels: Record<UserRole, string> = {
+        citizen: "Cetățean",
+        registry: "Angajat Registratură",
+        taxes: "Angajat Taxe",
+        super_admin: "Administrator"
+      };
+      const roleLabel = roleLabels[this.authState.user!.role];
+      
+      return html`
+        <div class="flex items-center gap-3">
+          <span class="text-sm text-slate-600">
+            ${roleLabel}
+          </span>
+          <button
+            @click=${this.handleLogout}
+            class="px-3 py-1.5 text-sm font-medium text-slate-600 bg-slate-100 rounded-md hover:bg-slate-200 transition-colors"
+          >
+            Deconectare
+          </button>
+        </div>
+      `;
+    }
+
+    return html`
+      <button
+        @click=${() => this.showLoginModal = true}
+        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
+      >
+        Autentificare
+      </button>
+    `;
+  }
+
   render() {
+    const visibleTabs = this.getVisibleTabs();
+
     return html`
       <div class="min-h-screen bg-slate-50">
         <header class="bg-white border-b border-slate-200 shadow-sm">
-          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex justify-between items-center">
             <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
               Primaria Miercurea Sibiului
             </h1>
+            ${this.renderAuthButtons()}
           </div>
           <nav class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <ul class="flex flex-wrap gap-1 border-t border-slate-100 pt-1">
               ${repeat(
-                TABS,
+                visibleTabs,
                 (tab) => tab.id,
                 (tab) => html`
                   <li>
@@ -1110,6 +1336,13 @@ export class PmsbHome extends LitElement {
         </main>
         
         ${this.renderFormModal()}
+        
+        ${this.showLoginModal
+          ? html`<pmsb-login
+              @login-success=${this.handleLoginSuccess}
+              @login-cancel=${this.handleLoginCancel}
+            ></pmsb-login>`
+          : nothing}
       </div>
     `;
   }
